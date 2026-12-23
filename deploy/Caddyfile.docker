@@ -1,0 +1,191 @@
+# Used by docker-compose.yml. The site address comes from BESTTUBE_SITE in .env
+# (a domain gets HTTPS automatically; ":8080", the default, serves plain HTTP on a LAN).
+# The besttube-web image has this file and the web app built in; BESTTUBE_SERVER points it at the
+# BestTube server container when it is not called besttube.
+#
+# Who may come in is the BestTube server's to say (its settings page: no sign-in, accounts, public),
+# so every request asks it first (auth-auto). To fix it in .env instead:
+#   BESTTUBE_AUTH=none        nobody is asked (everyone who opens the address shares one library)
+#   BESTTUBE_AUTH=basic       one shared password:
+#     BESTTUBE_USER=me
+#     BESTTUBE_PASSWORD_HASH=<from: docker compose run --rm caddy caddy hash-password>  (write every $ as $)
+#   BESTTUBE_AUTH=accounts    everyone signs up with a name and password and gets a library of their own
+#     (BESTTUBE_MAX_ACCOUNTS=4 closes sign-ups once the household has its accounts)
+# or put Authelia / Authentik / a passkey gate in front with forward_auth instead.
+#
+# Behind your own reverse proxy (nginx, Traefik, another Caddy), say which addresses it connects from, or every
+# visitor looks like that proxy to the BestTube server and they all share one set of sign-in and rate limits:
+#   BESTTUBE_TRUSTED_PROXIES=172.16.0.0/12      one or more ranges or addresses, separated by spaces
+#   BESTTUBE_TRUSTED_PROXIES=private_ranges     any private address (only when nothing on those networks is untrusted)
+# Empty (the default) trusts nobody: the X-Forwarded-For a request brings is replaced with the address it came from.
+
+{
+	# BESTTUBE_AUTH=basic: the wrong-password limit (forward_auth) is asked before the password (basic_auth)
+	order forward_auth before basic_auth
+	servers {
+		# the proxies in front whose X-Forwarded-For is passed on to the BestTube server (see above)
+		trusted_proxies static {$BESTTUBE_TRUSTED_PROXIES}
+	}
+}
+
+(auth-none) {
+}
+
+(auth-basic) {
+	# basic_auth has no limit on wrong passwords of its own: the BestTube server counts them. A request
+	# that carries a password asks it first (429 after 10 wrong ones from that address in 10 minutes),
+	# and every password basic_auth refuses is reported to it.
+	@tried header Authorization *
+	forward_auth @tried {$BESTTUBE_SERVER:besttube:3010} {
+		uri /api/p/auth/basic-gate
+	}
+	basic_auth {
+		{$BESTTUBE_USER} {$BESTTUBE_PASSWORD_HASH}
+	}
+	handle_errors 401 {
+		rewrite * /api/p/auth/basic-fail
+		reverse_proxy {$BESTTUBE_SERVER:besttube:3010}
+	}
+}
+
+(auth-accounts) {
+	import auth-auto
+}
+
+(auth-auto) {
+	# the sign-up / sign-in pages and their API stay open; everything else asks the server, which lets everyone
+	# in when the server has no accounts (or takes guests) and wants an account when it has them
+	@member not path /signup /login /y/* /api/p/auth/* /api/p/health /robots.txt
+	forward_auth @member {$BESTTUBE_SERVER:besttube:3010} {
+		uri /api/p/auth/check
+		@unauth status 401
+		handle_response @unauth {
+			@htmlreq header Accept *text/html*
+			redir @htmlreq /login?r={uri} 302
+			respond 401
+		}
+	}
+}
+
+{$BESTTUBE_SITE::8080} {
+	# a match replaces Caddy's own list (2.11), so it is repeated here, plus the HLS and DASH playlists (a live window is ~250 KB)
+	encode zstd gzip {
+		match {
+			header Content-Type application/atom+xml*
+			header Content-Type application/eot*
+			header Content-Type application/font*
+			header Content-Type application/geo+json*
+			header Content-Type application/graphql+json*
+			header Content-Type application/graphql-response+json*
+			header Content-Type application/javascript*
+			header Content-Type application/json*
+			header Content-Type application/ld+json*
+			header Content-Type application/manifest+json*
+			header Content-Type application/opentype*
+			header Content-Type application/otf*
+			header Content-Type application/rss+xml*
+			header Content-Type application/truetype*
+			header Content-Type application/ttf*
+			header Content-Type application/vnd.api+json*
+			header Content-Type application/vnd.ms-fontobject*
+			header Content-Type application/wasm*
+			header Content-Type application/x-httpd-cgi*
+			header Content-Type application/x-javascript*
+			header Content-Type application/x-opentype*
+			header Content-Type application/x-otf*
+			header Content-Type application/x-perl*
+			header Content-Type application/x-protobuf*
+			header Content-Type application/x-ttf*
+			header Content-Type application/xhtml+xml*
+			header Content-Type application/xml*
+			header Content-Type font/ttf*
+			header Content-Type font/otf*
+			header Content-Type image/svg+xml*
+			header Content-Type image/vnd.microsoft.icon*
+			header Content-Type image/x-icon*
+			header Content-Type multipart/bag*
+			header Content-Type multipart/mixed*
+			header Content-Type text/*
+			header Content-Type application/vnd.apple.mpegurl*
+			header Content-Type application/dash+xml*
+		}
+	}
+	import auth-{$BESTTUBE_AUTH:auto}
+
+	# privacy and hardening: no referrer to other sites, no FLoC/Topics, no MIME sniffing,
+	# no framing by other sites, and keep search engines out of a private instance
+	header {
+		Referrer-Policy same-origin
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Permissions-Policy "interest-cohort=(), browsing-topics=()"
+		-Server
+	}
+	handle /robots.txt {
+		respond <<TXT
+			User-agent: *
+			Disallow: /
+			TXT 200
+	}
+
+	# older TV browsers (Chromium before 85: LG webOS 5/6, #578) get the same pages and scripts written for them,
+	# from web/old/ (scripts/legacy-js.mjs); everything else there is the same files
+	@oldfile {
+		header_regexp oldua User-Agent "Chrome/([1-7]?[0-9]|8[0-4])\."
+		file {
+			root /srv/web/old
+			try_files {path}
+		}
+	}
+
+	# the sign-up and sign-in pages, whatever BESTTUBE_AUTH says: invite links (/signup#invite=...) need them (#643)
+	@authpage path /signup /login
+	handle @authpage {
+		root * /srv/web
+		header Cache-Control "no-cache"
+		rewrite * /y/auth.html
+		route {
+			root @oldfile /srv/web/old
+		}
+		file_server
+	}
+
+	handle /y/* {
+		root * /srv/web
+		header Cache-Control "no-cache"
+		route {
+			root @oldfile /srv/web/old
+		}
+		file_server
+	}
+
+	@page {
+		method GET HEAD
+		path / /watch /results /shorts /shorts/* /channel/* /c/* /user/* /@* /playlist /feed/* /settings /hashtag/*
+		header Accept *text/html*
+		not path /feed/channel/* /feed/playlist/* /feed/private* /feed/webhook/*
+		not query classic=*
+	}
+	handle @page {
+		root * /srv/web
+		header Cache-Control "no-cache"
+		rewrite * /index.html
+		route {
+			root @oldfile /srv/web/old
+		}
+		file_server
+	}
+
+	# everything else: the BestTube server (its API, YouTube's answers, the video streams, captions and pictures)
+	handle {
+		reverse_proxy {$BESTTUBE_SERVER:besttube:3010} {
+			flush_interval -1
+			# a server that was restarting comes back without Caddy holding on to refused connections (#647)
+			lb_try_duration 10s
+			lb_try_interval 500ms
+			transport http {
+				dial_timeout 5s
+			}
+		}
+	}
+}

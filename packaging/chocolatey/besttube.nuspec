@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
+  <metadata>
+    <id>besttube</id>
+    <version>3.0.1</version>
+    <title>BestTube</title>
+    <authors>w3ritt</authors>
+    <owners>w3ritt</owners>
+    <projectUrl>https://github.com/w3ritt/BestTube</projectUrl>
+    <packageSourceUrl>https://github.com/w3ritt/BestTube/tree/main/packaging/chocolatey</packageSourceUrl>
+    <projectSourceUrl>https://github.com/w3ritt/BestTube/tree/android-app</projectSourceUrl>
+    <docsUrl>https://github.com/w3ritt/BestTube#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/w3ritt/BestTube/issues</bugTrackerUrl>
+    <releaseNotes>https://github.com/w3ritt/BestTube/releases/tag/app-v3.0.1</releaseNotes>
+    <iconUrl>https://cdn.jsdelivr.net/gh/w3ritt/BestTube@main/web/y/icon-512.png</iconUrl>
+    <licenseUrl>https://github.com/w3ritt/BestTube/blob/android-app/LICENSE</licenseUrl>
+    <requireLicenseAcceptance>false</requireLicenseAcceptance>
+    <tags>youtube video player privacy open-source foss</tags>
+    <summary>Private YouTube client with no Google account, no ads and no tracking</summary>
+    <description>BestTube is a free, open-source YouTube client. It needs no Google account, shows no ads and doesn't track you: subscriptions, history and playlists stay on your computer. It has its own YouTube engine, plays up to 4K with mpv (included), and can sync its library with a BestTube server you run yourself.
+
+Not affiliated with YouTube or Google.</description>
+  </metadata>
+  <files>
+    <file src="tools\**" target="tools" />
+  </files>
+</package>

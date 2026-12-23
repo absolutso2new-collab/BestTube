@@ -1,0 +1,33 @@
+# A stream worker box of a public BestTube (see "Stream workers" in docs/public-instance.md): /w1, /w2 ... are the
+# BestTube workers, each with its own WARP address. Only the streams and the main server's requests for a video's
+# formats pass; BestTube itself refuses the rest. With deploy/docker-compose.worker.yml.
+{
+	# inside the container only: a changed Caddyfile goes live with `docker exec <caddy> caddy reload --config /etc/caddy/Caddyfile`,
+	# and the videos being watched keep playing (a restart cuts them)
+	admin localhost:2019
+}
+
+{$BESTTUBE_WORKER_SITE} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	@besttube path /companion/* /videoplayback /api/v1/videos/* /api/p/dash/* /api/manifest/dash/* /api/p/hls/* /api/p/health
+	# /w1, /w2, ... are the containers w1, w2, ...: one rule, so another worker needs nothing here
+	@worker path_regexp worker ^/w([0-9]{1,2})/
+	handle @worker {
+		vars wn {re.worker.1}
+		uri path_regexp ^/w[0-9]{1,2}/ /
+		handle @besttube {
+			reverse_proxy w{vars.wn}:3010 {
+				header_up X-Real-Ip {remote_host}
+				flush_interval -1
+			}
+		}
+		respond 404
+	}
+	handle {
+		respond 404
+	}
+}

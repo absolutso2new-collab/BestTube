@@ -1,0 +1,115 @@
+# A hardened public BestTube: Anubis bot check, sign-up wall, load limits, nothing kept about
+# visitors' viewing. Run from the repo root:
+#   cp .env.example .env    (set BESTTUBE_SITE / BESTTUBE_URL and ANUBIS_KEY)
+#   docker compose --env-file .env -f deploy/docker-compose.public.yml up -d
+# Also firewall the box so the containers reach the internet only (see "Running a public instance").
+name: besttube-public
+
+x-hardening: &hard
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "1m"
+      max-file: "2"
+
+services:
+  caddy:
+    <<: *hard
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BESTTUBE_SITE: ${BESTTUBE_SITE}
+    volumes:
+      - ./Caddyfile.public:/etc/caddy/Caddyfile:ro${BESTTUBE_MOUNT_LABEL:-}
+      - ../web:/srv/web:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [pub]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 256
+
+  anubis:
+    <<: *hard
+    image: ghcr.io/techarohq/anubis:latest
+    environment:
+      BIND: ":8923"
+      TARGET: "http://caddy:8080"
+      POLICY_FNAME: /policy.yaml
+      ED25519_PRIVATE_KEY_HEX: ${ANUBIS_KEY}       # openssl rand -hex 32; keeps passes valid across restarts
+      SERVE_ROBOTS_TXT: "false"
+    volumes:
+      - ./anubis-policy.yaml:/policy.yaml:ro${BESTTUBE_MOUNT_LABEL:-}
+    cap_drop: [ALL]
+    read_only: true
+    networks: [pub]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 256
+
+  besttube:
+    <<: *hard
+    image: ghcr.io/w3ritt/BestTube:latest
+    cap_add: [NET_ADMIN]       # WARP sets up its own routing, inside this container only
+    init: true                 # reaps finished helper processes (yt-dlp, ffmpeg)
+    environment:
+      HT_PUBLIC_URL: ${BESTTUBE_URL}
+      HT_PUBLIC_MODE: "1"
+      HT_ACCOUNTS: "1"
+      HT_MAX_VIEWERS: ${BESTTUBE_MAX_VIEWERS:-15}
+      HT_ADMIN_TOKEN: ${BESTTUBE_ADMIN_TOKEN:-}     # opens /y/admin.html (usage counts); empty = off
+      HT_MAX_HEIGHT: ${BESTTUBE_MAX_HEIGHT:-720}
+      HT_RATE_PER_MIN: ${BESTTUBE_RATE_PER_MIN:-120}
+      HT_MAX_CONNECTIONS: "128"
+      HT_WHISPER_BIN: ""          # live captions use a whole CPU core; off on a public instance
+      HT_SUB_LANG: ${BESTTUBE_SUB_LANG:-en}
+      # stream workers near the viewers (docs/deployment.md, "Stream workers"); empty = this server streams everything
+      HT_WORKERS: ${BESTTUBE_WORKERS:-}             # ca1=https://ca.example.org/w1,ca2=https://ca.example.org/w2,...
+      HT_WORKERS_FILE: ${BESTTUBE_WORKERS_FILE:-}   # or the list in a file (mounted in), read again when it changes: no restart
+      HT_WORKER_KEY: ${BESTTUBE_WORKER_KEY:-}
+      HT_WORKER_ROUTES: ${BESTTUBE_WORKER_ROUTES:-}  # default na=ca*,de*;eu=de*,ca*;as=self
+      HT_SELF_MAX_HEIGHT: ${BESTTUBE_SELF_MAX_HEIGHT:-}
+      HT_LOCAL_WORKERS: ${BESTTUBE_LOCAL_WORKERS:-}  # workers on this same box (kr: kr1, kr2...)
+      # this server's own monthly traffic out (the host's counter, e.g. /sys/class/net/enp0s6/statistics/tx_bytes)
+      HT_EGRESS_TX: ${BESTTUBE_EGRESS_TX:+/host/tx_bytes}
+      HT_EGRESS_SOFT_GB: ${BESTTUBE_EGRESS_SOFT_GB:-}
+      HT_EGRESS_HARD_GB: ${BESTTUBE_EGRESS_HARD_GB:-}
+    volumes:
+      - data:/data
+      - warp:/var/lib/cloudflare-warp
+      - ${BESTTUBE_EGRESS_TX:-/dev/null}:/host/tx_bytes:ro
+    networks: [pub]
+    cpus: 0.5
+    mem_limit: 768m
+    pids_limit: 256
+
+  bgutil:
+    <<: *hard
+    image: brainicism/bgutil-ytdlp-pot-provider
+    network_mode: "service:besttube"
+    cpus: 0.5
+    mem_limit: 512m
+    pids_limit: 256
+
+networks:
+  pub:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-thpub
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
+
+volumes:
+  caddy-data:
+  caddy-config:
+  data:
+  warp:

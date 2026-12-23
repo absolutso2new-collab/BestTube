@@ -1,0 +1,47 @@
+{
+  "$schema": "https://flisk.sh/schema.service.json",
+  "schemaVersion": 1,
+  "appName": "caddy",
+  "appType": "bring-your-own",
+  "stack": "besttube",
+  "port": 80,
+  "image": "caddy:2",
+  "exposeViaProxy": false,
+  "dependsOn": [
+    "besttube"
+  ],
+  "env": {
+    "BESTTUBE_SITE": "${BESTTUBE_SITE}",
+    "BESTTUBE_AUTH": "${BESTTUBE_AUTH:-none}",
+    "BESTTUBE_USER": "${BESTTUBE_USER:-}",
+    "BESTTUBE_PASSWORD_HASH": "${BESTTUBE_PASSWORD_HASH:-}",
+    "BESTTUBE_TRUSTED_PROXIES": "${BESTTUBE_TRUSTED_PROXIES:-}"
+  },
+  "restart": "unless-stopped",
+  "extraPorts": [
+    {
+      "port": 80,
+      "publish": "${BESTTUBE_HTTP_BIND:-80}"
+    },
+    {
+      "port": 443,
+      "publish": "${BESTTUBE_HTTPS_BIND:-443}"
+    }
+  ],
+  "volumes": [
+    {
+      "source": "../../../deploy/Caddyfile.docker",
+      "target": "/etc/caddy/Caddyfile",
+      "readOnly": true
+    },
+    {
+      "source": "../../../web",
+      "target": "/srv/web",
+      "readOnly": true
+    },
+    {
+      "source": "caddy-data",
+      "target": "/data"
+    }
+  ]
+}

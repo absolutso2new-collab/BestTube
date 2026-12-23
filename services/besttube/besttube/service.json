@@ -1,0 +1,41 @@
+{
+  "$schema": "https://flisk.sh/schema.service.json",
+  "schemaVersion": 1,
+  "appName": "besttube",
+  "appType": "bring-your-own",
+  "stack": "besttube",
+  "port": 3010,
+  "exposeViaProxy": false,
+  "env": {
+    "HT_PUBLIC_URL": "${BESTTUBE_URL}",
+    "HT_SUB_LANG": "${BESTTUBE_SUB_LANG:-en}",
+    "HT_WHISPER_LANG": "${BESTTUBE_CAPTION_LANG:-auto}",
+    "HT_PUBLIC_MODE": "${BESTTUBE_PUBLIC:-0}",
+    "BESTTUBE_AUTH": "${BESTTUBE_AUTH:-none}",
+    "HT_MAX_ACCOUNTS": "${BESTTUBE_MAX_ACCOUNTS:-1000}",
+    "HT_INVITE_ONLY": "${BESTTUBE_INVITE_ONLY:-}",
+    "HT_VID_PREFETCH": "${BESTTUBE_PREFETCH:-4}",
+    "HT_MAX_VIEWERS": "${BESTTUBE_MAX_VIEWERS:-0}",
+    "HT_MAX_HEIGHT": "${BESTTUBE_MAX_HEIGHT:-0}",
+    "HT_RATE_PER_MIN": "${BESTTUBE_RATE_PER_MIN:-}",
+    "HT_PUBLIC_PROXIES": "${BESTTUBE_PUBLIC_PROXIES:-}"
+  },
+  "restart": "unless-stopped",
+  "container": {
+    "capAdd": [
+      "NET_ADMIN"
+    ],
+    "init": true
+  },
+  "volumes": [
+    {
+      "source": "besttube-data",
+      "target": "/data"
+    },
+    {
+      "source": "warp-data",
+      "target": "/var/lib/cloudflare-warp"
+    }
+  ],
+  "image": "ghcr.io/w3ritt/BestTube:latest"
+}

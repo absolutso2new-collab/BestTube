@@ -1,0 +1,40 @@
+# brew tap w3ritt/BestTube https://github.com/w3ritt/BestTube
+# brew trust w3ritt/BestTube
+# brew install --cask besttube
+cask "besttube" do
+  arch arm: "arm64", intel: "x64"
+
+  version "3.0.1"
+  sha256 arm:   "b1870464d13f214ebabedaf027c9d28a5ecef8f53b40f20625f30ca3f4d01171",
+         intel: "4bd91c798130d2a71577215eb02c4776c143b4852eed47fee523608c437645bf"
+
+  url "https://github.com/w3ritt/BestTube/releases/download/app-v#{version}/BestTube-#{version}-mac-#{arch}.dmg"
+  name "BestTube"
+  desc "Private YouTube client with no Google account, no ads and no tracking"
+  homepage "https://github.com/w3ritt/BestTube"
+
+  livecheck do
+    url "https://github.com/w3ritt/BestTube/releases"
+    regex(/app-v(\d+(?:\.\d+)+)/i)
+    strategy :github_releases
+  end
+
+  depends_on macos: ">= :big_sur"
+
+  app "BestTube.app"
+
+  # the app isn't signed by Apple yet: without this macOS says it is damaged
+  postflight do
+    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/BestTube.app"], sudo: false
+  end
+
+  zap trash: [
+    "~/Library/Application Support/BestTube",
+    "~/Library/Caches/BestTube",
+  ]
+
+  caveats <<~EOS
+    BestTube isn't signed by Apple yet. If macOS still refuses to open it,
+    right-click the app, choose Open, then Open again.
+  EOS
+end

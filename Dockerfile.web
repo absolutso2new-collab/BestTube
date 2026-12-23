@@ -1,0 +1,12 @@
+# The BestTube web app and the Caddy front that routes it, as one image (ghcr.io/<owner>/besttube-web).
+# docker-compose.yml mounts web/ and deploy/Caddyfile.docker from the checkout instead; app stores
+# (Umbrel, CasaOS, TrueNAS, Unraid) have no checkout, so they run this.
+#   BESTTUBE_SITE        what Caddy serves (default ":8080", plain HTTP; a domain gets HTTPS)
+#   BESTTUBE_AUTH        auto (the server decides, from its settings page) | none | basic | accounts (see deploy/Caddyfile.docker)
+#   BESTTUBE_SERVER      the BestTube server           (default besttube:3010)
+#   BESTTUBE_TRUSTED_PROXIES  your own reverse proxy in front, whose X-Forwarded-For is passed on (default: none)
+FROM caddy:2.11-alpine
+COPY web/ /srv/web/
+COPY deploy/Caddyfile.docker /etc/caddy/Caddyfile
+ENV BESTTUBE_SITE=:8080 BESTTUBE_AUTH=auto
+EXPOSE 8080

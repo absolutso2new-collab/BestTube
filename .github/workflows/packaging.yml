@@ -1,0 +1,110 @@
+name: Packaging
+
+# The package manager files (Homebrew cask, Scoop bucket, AUR PKGBUILD, winget manifests) are
+# written by scripts/packaging.mjs after each app release. This installs each one the way a
+# person would, on a clean machine, so a wrong checksum or path is caught here and not by them.
+on:
+  push:
+    branches: [main]
+    paths: ["Casks/**", "bucket/**", "packaging/**", ".github/workflows/packaging.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  homebrew:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Tap and install
+        run: |
+          brew tap w3ritt/BestTube https://github.com/w3ritt/BestTube
+          # Homebrew asks before it loads casks from a tap that isn't its own
+          brew trust w3ritt/BestTube
+          brew install --cask besttube
+      - name: The app is there and macOS will open it
+        run: |
+          test -d /Applications/BestTube.app
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" /Applications/BestTube.app/Contents/Info.plist
+          ! xattr -r /Applications/BestTube.app | grep -q com.apple.quarantine
+          # mpv comes inside the app since 1.5.1, not from Homebrew
+          find /Applications/BestTube.app -name 'libmpv*.dylib' | grep .
+
+  scoop:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install Scoop
+        shell: pwsh
+        run: |
+          Invoke-RestMethod -Uri https://get.scoop.sh -OutFile install.ps1
+          ./install.ps1 -RunAsAdmin
+          Join-Path (Resolve-Path ~).Path "scoop\shims" | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+      - name: Add the bucket and install
+        shell: pwsh
+        run: |
+          scoop bucket add besttube https://github.com/w3ritt/BestTube
+          scoop install besttube/besttube
+      - name: The app is there
+        shell: pwsh
+        run: |
+          $exe = Join-Path (scoop prefix besttube) "BestTube.exe"
+          if (-not (Test-Path $exe)) { throw "no $exe" }
+          Get-Item $exe | Select-Object Name, Length
+
+  winget:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate the manifests
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem packaging/winget/manifests/b/w3ritt/BestTube -Directory | Select-Object -First 1
+          winget validate --manifest $dir.FullName
+
+  chocolatey:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack and install from this folder
+        shell: pwsh
+        run: |
+          choco pack packaging/chocolatey/besttube.nuspec --outputdirectory .
+          choco install besttube --source . -y --no-progress
+      - name: The app is there
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "$env:ProgramFiles", "${env:ProgramFiles(x86)}", "$env:LOCALAPPDATA" -Recurse -Filter BestTube.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "BestTube.exe not found" }
+          $exe | Select-Object FullName, Length
+      - name: Uninstall
+        shell: pwsh
+        run: choco uninstall besttube -y --no-progress
+
+  aur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package
+        run: |
+          useradd -m build
+          cp -r packaging/aur /home/build/pkg && chown -R build /home/build/pkg
+          cd /home/build/pkg
+          # the dependencies (mpv and its libraries) aren't needed to put the package together
+          su build -c "makepkg -d --noconfirm"
+          su build -c "makepkg --printsrcinfo" | diff -u .SRCINFO - || { echo "::error::.SRCINFO does not match the PKGBUILD"; exit 1; }
+      - name: What is in it
+        run: |
+          cd /home/build/pkg
+          pacman -Qip besttube-bin-*.pkg.tar.zst | head -12
+          pacman -Qlp besttube-bin-*.pkg.tar.zst | grep -v "/opt/besttube/lib/\(app\|runtime\)/" | head -30
+          pacman -Qlp besttube-bin-*.pkg.tar.zst | grep -q "usr/bin/besttube$"

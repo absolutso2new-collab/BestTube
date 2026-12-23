@@ -1,0 +1,81 @@
+# Everything in one go:  cp .env.example .env  (your address in it)  &&  docker compose up -d
+# then open BestTube: a new server asks how it'll be used (the setup code is in: docker compose logs besttube).
+# Every other setting is on the server's settings page; one written in .env wins over the page's.
+#   caddy      - serves the app and routes everything (ports 80/443)
+#   besttube   - BestTube server + Cloudflare WARP
+#   bgutil     - PO tokens for yt-dlp (live streams), shares besttube's network
+# (Until 1.6 there were also Invidious, its companion and a PostgreSQL database; the BestTube server
+# now asks YouTube itself. Left over from an older setup? docker compose up -d --remove-orphans)
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    # host ports from .env: e.g. BESTTUBE_HTTP_BIND=127.0.0.1:8080 behind your own nginx (see README)
+    ports:
+      - "${BESTTUBE_HTTP_BIND:-80}:80"
+      - "${BESTTUBE_HTTPS_BIND:-443}:443"
+    environment:
+      BESTTUBE_SITE: ${BESTTUBE_SITE}
+      BESTTUBE_AUTH: ${BESTTUBE_AUTH:-auto}
+      BESTTUBE_USER: ${BESTTUBE_USER:-}
+      BESTTUBE_PASSWORD_HASH: ${BESTTUBE_PASSWORD_HASH:-}
+      BESTTUBE_TRUSTED_PROXIES: ${BESTTUBE_TRUSTED_PROXIES:-}   # your own reverse proxy in front (see README)
+    volumes:
+      - ./deploy/Caddyfile.docker:/etc/caddy/Caddyfile:ro${BESTTUBE_MOUNT_LABEL:-}
+      - ./web:/srv/web:ro${BESTTUBE_MOUNT_LABEL:-}
+      - caddy-data:/data
+    depends_on:
+      - besttube
+
+  besttube:
+    # prebuilt for amd64 and arm64; `docker compose up -d --build` builds it from this checkout instead
+    image: ghcr.io/w3ritt/BestTube:latest
+    cap_add: [NET_ADMIN]       # WARP sets up its own routing (inside this container only); without it WARP never connects
+    init: true                 # reaps finished helper processes (yt-dlp, ffmpeg)
+    build: .
+    restart: unless-stopped
+    environment:
+      HT_SITE: ${BESTTUBE_SITE:-}
+      HT_PUBLIC_URL: ${BESTTUBE_URL:-}               # empty: https://<BESTTUBE_SITE>
+      HT_VID_PREFETCH: ${BESTTUBE_PREFETCH:-4}
+      # the rest is on the server's settings page; each one set in .env wins over the page (empty = the page's)
+      BESTTUBE_AUTH: ${BESTTUBE_AUTH:-}               # "accounts" / "none" / "basic": fixed here
+      HT_PUBLIC_MODE: ${BESTTUBE_PUBLIC:-}
+      HT_MAX_ACCOUNTS: ${BESTTUBE_MAX_ACCOUNTS:-}
+      HT_GUESTS: ${BESTTUBE_GUESTS:-}
+      HT_INVITE_ONLY: ${BESTTUBE_INVITE_ONLY:-}
+      HT_SAVED_MAX_GB: ${BESTTUBE_SAVED_MAX_GB:-}
+      HT_SUB_LANG: ${BESTTUBE_SUB_LANG:-}
+      HT_WHISPER_LANG: ${BESTTUBE_CAPTION_LANG:-}
+      HT_OIDC_ISSUER: ${BESTTUBE_OIDC_ISSUER:-}
+      HT_OIDC_CLIENT_ID: ${BESTTUBE_OIDC_CLIENT_ID:-}
+      HT_OIDC_CLIENT_SECRET: ${BESTTUBE_OIDC_CLIENT_SECRET:-}
+      HT_OIDC_NAME: ${BESTTUBE_OIDC_NAME:-}
+      HT_OIDC_ONLY: ${BESTTUBE_OIDC_ONLY:-}
+      HT_MAX_VIEWERS: ${BESTTUBE_MAX_VIEWERS:-}
+      HT_MAX_HEIGHT: ${BESTTUBE_MAX_HEIGHT:-}
+      HT_RATE_PER_MIN: ${BESTTUBE_RATE_PER_MIN:-}
+      HT_NAME: ${BESTTUBE_NAME:-}
+      HT_LOGO: ${BESTTUBE_LOGO:-}
+      HT_LINKS: ${BESTTUBE_LINKS:-}
+      HT_PUBLIC_PROXIES: ${BESTTUBE_PUBLIC_PROXIES:-}   # proxies with public addresses (Cloudflare) in front of yours
+    volumes:
+      - besttube-data:/data
+      - warp-data:/var/lib/cloudflare-warp
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-m", "5", "-o", "/dev/null", "http://127.0.0.1:3010/api/p/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+  bgutil:
+    image: brainicism/bgutil-ytdlp-pot-provider
+    restart: unless-stopped
+    network_mode: "service:besttube"     # yt-dlp finds it on 127.0.0.1:4416
+
+volumes:
+  caddy-data:
+  besttube-data:
+  warp-data:

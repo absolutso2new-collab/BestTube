@@ -1,0 +1,138 @@
+# A stream worker box for a public BestTube: plays the videos of the main server's viewers near it, so their traffic
+# never passes through the main server. Four workers (w1 ... w4), each with its own WARP registration, so YouTube
+# sees up to four addresses instead of one. In .env: this box's address (BESTTUBE_WORKER_SITE, e.g. ca.example.org
+# or 1-2-3-4.sslip.io), a short name (BESTTUBE_WORKER_ID=ca: the workers are ca1 ... ca4), the main server's address
+# (BESTTUBE_URL) and the key the servers share (BESTTUBE_WORKER_KEY). From the repo root:
+#   docker compose --env-file .env -f deploy/docker-compose.worker.yml up -d
+# Fewer workers (a small box): name them, e.g. `up -d caddy w1 w2`. More (w5 ... w8): `up -d w5`.
+# On the main server: BESTTUBE_WORKERS=ca1=https://<this address>/w1,ca2=https://<this address>/w2,... (docs/public-instance.md)
+name: besttube-worker
+
+x-hardening: &hard
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "1m"
+      max-file: "2"
+
+# one worker; its WARP registration lives in the container, so a new container gets a new one (and often a new address)
+x-worker: &worker
+  <<: *hard
+  image: ghcr.io/w3ritt/BestTube:latest
+  cap_add: [NET_ADMIN]       # WARP sets up its own routing, inside this container only
+  init: true
+  networks: [pub]
+  volumes:
+    - egress:/egress
+    - ${BESTTUBE_EGRESS_TX:-/dev/null}:/host/tx_bytes:ro
+  mem_limit: ${BESTTUBE_WORKER_MEM:-900m}   # more on a box with room (the old music server: 1200m)
+  pids_limit: 512
+
+x-env: &env
+  HT_WORKER_KEY: ${BESTTUBE_WORKER_KEY}         # the main server's, the same
+  HT_PUBLIC_URL: ${BESTTUBE_URL}                # the main server: live streams, captions and pictures stay there
+  HT_PUBLIC_MODE: "1"
+  HT_ACCOUNTS: "0"
+  HT_RATE_PER_MIN: "0"                          # every request for formats comes from the main server
+  HT_VID_PREFETCH: "0"
+  HT_MAX_CONNECTIONS: "256"
+  HT_WHISPER_BIN: ""
+  HT_SELF_MAX_HEIGHT: ${BESTTUBE_WORKER_MAX_HEIGHT:-}  # the highest quality these workers stream (empty: no limit)
+  # this box's monthly traffic out (BESTTUBE_EGRESS_TX=/sys/class/net/<nic>/statistics/tx_bytes): past
+  # BESTTUBE_EGRESS_HARD_GB the main server sends nobody here until the next month
+  HT_EGRESS_TX: ${BESTTUBE_EGRESS_TX:+/host/tx_bytes}
+  HT_EGRESS_HARD_GB: ${BESTTUBE_EGRESS_HARD_GB:-}
+
+services:
+  caddy:
+    <<: *hard
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BESTTUBE_WORKER_SITE: ${BESTTUBE_WORKER_SITE}
+    volumes:
+      - ./Caddyfile.worker:/etc/caddy/Caddyfile:ro${BESTTUBE_MOUNT_LABEL:-}
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [pub]
+    mem_limit: 256m
+    pids_limit: 256
+
+  w1:
+    <<: *worker
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}1
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w1
+      HT_EGRESS_FILE: /egress/w1.json
+  w2:
+    <<: *worker
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}2
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w2
+      HT_EGRESS_FILE: /egress/w2.json
+  w3:
+    <<: *worker
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}3
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w3
+      HT_EGRESS_FILE: /egress/w3.json
+  w4:
+    <<: *worker
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}4
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w4
+      HT_EGRESS_FILE: /egress/w4.json
+  # more workers on a box with room: only when named, e.g. `up -d w5` (Caddy reaches /w5 with no change)
+  w5:
+    <<: *worker
+    profiles: [more]
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}5
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w5
+      HT_EGRESS_FILE: /egress/w5.json
+  w6:
+    <<: *worker
+    profiles: [more]
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}6
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w6
+      HT_EGRESS_FILE: /egress/w6.json
+  w7:
+    <<: *worker
+    profiles: [more]
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}7
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w7
+      HT_EGRESS_FILE: /egress/w7.json
+  w8:
+    <<: *worker
+    profiles: [more]
+    environment:
+      <<: *env
+      HT_WORKER_ID: ${BESTTUBE_WORKER_ID}8
+      HT_WORKER_URL: https://${BESTTUBE_WORKER_SITE}/w8
+      HT_EGRESS_FILE: /egress/w8.json
+
+networks:
+  pub:
+    driver: bridge
+
+volumes:
+  egress:
+  caddy-data:
+  caddy-config:
