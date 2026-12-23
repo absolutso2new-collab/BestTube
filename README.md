@@ -8,6 +8,8 @@
 
 YouTube client without a Google account, ads, telemetry, or tracking.
 
+<img src="docs/tour.gif" width="860" alt="BestTube preview">
+
 </div>
 
 ## Download
